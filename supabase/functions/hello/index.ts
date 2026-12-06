@@ -4,7 +4,6 @@
 
 // Setup type definitions for built-in Supabase Runtime APIs
 import "jsr:@supabase/functions-js/edge-runtime.d.ts"
-
 console.log("Hello from Functions!")
 
 // Declare Deno for TypeScript so the global 'Deno' and its 'serve' function are recognized.

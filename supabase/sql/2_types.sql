@@ -1,3 +1,34 @@
+
+-- Career response type 
+DROP TYPE IF EXISTS careers_response_type CASCADE;
+CREATE TYPE careers_response_type AS (
+    id UUID,
+    title VARCHAR(255),
+    status VARCHAR(50),
+    department VARCHAR(50),
+    location VARCHAR(255),
+    type VARCHAR(50),
+    description TEXT,
+    requirement TEXT,
+    vacancies INTEGER,
+    salary_min NUMERIC(12, 2),
+    salary_max NUMERIC(12, 2),
+    currency VARCHAR(3),
+    is_undisclosed BOOLEAN,
+    internal_note TEXT,
+    date_add TIMESTAMPTZ,
+    date_publish TIMESTAMPTZ,
+    date_edit TIMESTAMPTZ,
+    date_close TIMESTAMPTZ,
+    add_by UUID,
+    publish_by UUID,
+    edit_by UUID,
+    close_by UUID,
+    metadata JSONB
+);
+
+
+
 -- Product response type 
 DROP TYPE IF EXISTS products_response_type CASCADE;
 CREATE TYPE products_response_type AS (
