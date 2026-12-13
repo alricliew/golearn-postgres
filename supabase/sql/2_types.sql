@@ -13,6 +13,7 @@ CREATE TYPE careers_response_type AS (
     vacancies INTEGER,
     salary_min NUMERIC(12, 2),
     salary_max NUMERIC(12, 2),
+    salary_type VARCHAR(50),
     currency VARCHAR(3),
     is_undisclosed BOOLEAN,
     internal_note TEXT,
