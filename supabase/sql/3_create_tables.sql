@@ -107,6 +107,78 @@ TO public
 USING (true);
 
 
+CREATE TABLE files_v5 (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id UUID REFERENCES accounts_v5(id) ON DELETE SET NULL,
+    name VARCHAR(255) NOT NULL,
+    original_name VARCHAR(255),
+    mime_type VARCHAR(255),
+    storage_disk VARCHAR(50),
+    storage_bucket VARCHAR(255),
+    storage_path TEXT NOT NULL,
+    storage_region VARCHAR(255),
+    storage_endpoint TEXT,
+    visibility VARCHAR(50),
+    file_extension VARCHAR(50),
+    file_size BIGINT DEFAULT 0,
+    width INTEGER,
+    height INTEGER,
+    duration_seconds NUMERIC(12,3),
+    status VARCHAR(50) DEFAULT 'ACTIVE', -- PENDING, ACTIVE, TRASH, DELETED
+    date_add TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    date_edit TIMESTAMPTZ,
+    date_trash TIMESTAMPTZ,
+    add_by UUID,
+    edit_by UUID,
+    delete_by UUID,
+    metadata JSONB DEFAULT '{}'::JSONB
+);
+ALTER TABLE files_v5 ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Enable read access for all files_v5"
+ON "public"."files_v5"
+TO public
+USING (true);
+
+CREATE INDEX idx_files_account_status_date_add ON files_v5 (account_id, status, date_add DESC);
+CREATE INDEX idx_files_account_date_add ON files_v5 (account_id, date_add DESC);
+
+CREATE TABLE file_attachments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    file_id UUID NOT NULL,
+
+    name VARCHAR(255) NOT NULL,
+
+    entity_type VARCHAR(255) NOT NULL, -- Tables like products, accounts, ....
+    entity_id VARCHAR(255) NOT NULL, -- UUID of the row referencing to entity type.
+
+    collection_name VARCHAR(50), -- Custom group name. A entity may have 1 or more group of attachments, i.e cover_photo, product_photos 
+
+    is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+
+    sort_order INTEGER NOT NULL DEFAULT 0,
+
+    date_add TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT fk_file_attachments_file
+        FOREIGN KEY (file_id)
+        REFERENCES files_v5(id)
+        ON DELETE CASCADE
+
+    CONSTRAINT uq_file_attachments_entity_type_entity_file
+        UNIQUE (entity_type, entity_id, file_id)
+
+);
+ALTER TABLE file_attachments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Enable read access for all file_attachments"
+ON "public"."file_attachments"
+TO public
+USING (true);
+CREATE INDEX idx_file_attachments_file_id ON file_attachments (file_id);
+CREATE INDEX idx_file_attachments_entity ON file_attachments (entity_type, entity_id);
+CREATE INDEX idx_file_attachments_file_sort ON file_attachments (file_id, sort_order);
+CREATE INDEX idx_file_attachments_entity_collection_sort ON file_attachments (entity_type, entity_id, collection_name, sort_order);
+
 CREATE TABLE products (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id UUID NOT NULL,

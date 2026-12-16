@@ -1,5 +1,6 @@
 
 DROP FUNCTION IF EXISTS get_products;
+-- get_products_details
 DROP FUNCTION IF EXISTS upsert_products CASCADE; 
 
 SELECT pg_stat_clear_snapshot();
@@ -17,6 +18,7 @@ CREATE OR REPLACE FUNCTION get_products(
     p_area VARCHAR[] DEFAULT NULL,
     p_group_id UUID[] DEFAULT NULL,
     p_variant_id UUID[] DEFAULT NULL,
+    p_attach_files BOOLEAN DEFAULT FALSE,
     p_search_text TEXT DEFAULT NULL,
     p_per_page INT DEFAULT 1000,
     p_page INT DEFAULT 1,
@@ -54,9 +56,14 @@ RETURNS SETOF products_response_type AS $$
         n_i.add_by AS add_by,
         n_i.edit_by AS edit_by,
         n_i.metadata AS metadata,
+        -- Join s
         pg.name AS group_name,
         pv.name AS variant_name,
-        v_product_variants.variants AS product_variants
+        v_product_variants.variants AS product_variants,
+        CASE
+            WHEN p_attach_files THEN v_product_files.files
+            ELSE NULL
+        END AS files
     FROM products n_i
     LEFT JOIN product_groups pg ON pg.id = n_i.group_id
     LEFT JOIN product_variants pv ON pv.id = n_i.variant_id
@@ -97,6 +104,41 @@ RETURNS SETOF products_response_type AS $$
         FROM products ii
         WHERE ii.variant_id = n_i.variant_id
     ) AS v_product_variants ON TRUE
+    -- Product files
+    LEFT JOIN LATERAL (
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'id', f.id,
+                        'account_id', f.account_id,
+                        'name', f.name,
+                        'original_name', f.original_name,
+                        'mime_type', f.mime_type,
+                        'storage_disk', f.storage_disk,
+                        'storage_bucket', f.storage_bucket,
+                        'storage_path', f.storage_path,
+                        'storage_region', f.storage_region,
+                        'storage_endpoint', f.storage_endpoint,
+                        'visibility', f.visibility,
+                        'file_extension', f.file_extension,
+                        'file_size', f.file_size,
+                        'width', f.width,
+                        'height', f.height,
+                        'duration_seconds', f.duration_seconds,
+                        'file_attachment_id', fa.id, -- File attachement id
+                        'file_attachment_name', fa.name -- File attachement name
+                    )
+                ),
+                '[]'::JSONB
+            ) AS files
+        FROM file_attachments fa
+        INNER JOIN files_v5 f
+            ON f.id = fa.file_id
+        WHERE
+            p_attach_files = TRUE
+            AND fa.entity_id = n_i.id::VARCHAR(255)
+    ) AS v_product_files ON TRUE
     WHERE 
         -- 1. Text search across multiple fields
         (
@@ -134,7 +176,6 @@ RETURNS SETOF products_response_type AS $$
     OFFSET p_per_page * (p_page - 1);
 $$ LANGUAGE sql STABLE;
 
-
 -- Public Function: Insert / Update Products
 CREATE OR REPLACE FUNCTION generate_unique_slug(input TEXT)
 RETURNS TEXT AS $$
@@ -155,7 +196,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION upsert_products(
-    p_products JSONB
+    p_products JSONB,
+    p_sync_files BOOLEAN DEFAULT FALSE
 )
 RETURNS SETOF products
 LANGUAGE plpgsql
@@ -163,32 +205,32 @@ AS $$
 BEGIN
 
     RETURN QUERY
+
     WITH src AS (
         SELECT
             COALESCE(
                 NULLIF(p->>'id', '')::UUID,
                 gen_random_uuid()
             ) AS id,
+
             (p->>'account_id')::UUID AS account_id,
             p->>'account_alias_id' AS account_alias_id,
-            COALESCE(
-                p->>'status',
-                'DRAFT'
-            ) AS status,
+
+            COALESCE(p->>'status', 'DRAFT') AS status,
             p->>'name' AS name,
-            -- p->>'slug' AS slug,
+
             COALESCE(
                 NULLIF(p->>'slug', ''),
                 generate_unique_slug(p->>'name')
             ) AS slug,
-            p->>'description' AS description,
 
+            p->>'description' AS description,
             p->'images' AS images,
 
             NULLIF(p->>'price', '')::MONEY AS price,
             p->>'currency' AS currency,
-
             NULLIF(p->>'stock', '')::INTEGER AS stock,
+
             CASE
                 WHEN jsonb_typeof(p->'tags') = 'array'
                 THEN ARRAY(
@@ -196,6 +238,7 @@ BEGIN
                 )
                 ELSE NULL
             END AS tags,
+
             CASE
                 WHEN jsonb_typeof(p->'categories') = 'array'
                 THEN ARRAY(
@@ -203,6 +246,7 @@ BEGIN
                 )
                 ELSE NULL
             END AS categories,
+
             CASE
                 WHEN jsonb_typeof(p->'subjects') = 'array'
                 THEN ARRAY(
@@ -210,7 +254,9 @@ BEGIN
                 )
                 ELSE NULL
             END AS subjects,
+
             p->>'address' AS address,
+
             CASE
                 WHEN jsonb_typeof(p->'areas') = 'array'
                 THEN ARRAY(
@@ -218,20 +264,16 @@ BEGIN
                 )
                 ELSE NULL
             END AS areas,
+
             p->>'area' AS area,
             p->>'place' AS place,
 
             p->'attributes' AS attributes,
-            p->'note' AS note,
+            p->>'note' AS note,
+
             NULLIF(p->>'position', '')::INTEGER AS position,
-            NULLIF(
-                p->>'group_id',
-                ''
-            )::UUID AS group_id,
-            NULLIF(
-                p->>'variant_id',
-                ''
-            )::UUID AS variant_id,
+            NULLIF(p->>'group_id', '')::UUID AS group_id,
+            NULLIF(p->>'variant_id', '')::UUID AS variant_id,
 
             p->'variant_attribute' AS variant_attribute,
 
@@ -248,17 +290,27 @@ BEGIN
             NOW() AS date_edit,
 
             (p->>'add_by')::UUID AS add_by,
+            NULLIF(p->>'edit_by', '')::UUID AS edit_by,
 
-            NULLIF(
-                p->>'edit_by',
-                ''
-            )::UUID AS edit_by,
+            p->'metadata' AS metadata,
 
-            p->'metadata' AS metadata
+            -- File attachments
+            CASE
+                WHEN jsonb_typeof(p->'files') = 'array'
+                THEN p->'files'
+                ELSE '[]'::JSONB
+            END AS files,
 
-        FROM jsonb_array_elements(p_products) p
+            -- Distinguish omitted files from an explicitly empty array
+            COALESCE(
+                jsonb_typeof(p->'files') = 'array',
+                FALSE
+            ) AS has_files
+
+        FROM jsonb_array_elements(p_products) AS p
     ),
 
+    -- UPSERT PRODUCTS
     upserted AS (
         INSERT INTO products (
             id,
@@ -292,7 +344,37 @@ BEGIN
             edit_by,
             metadata
         )
-        SELECT *
+        SELECT
+            id,
+            account_id,
+            account_alias_id,
+            status,
+            name,
+            slug,
+            description,
+            images,
+            price,
+            currency,
+            stock,
+            tags,
+            categories,
+            subjects,
+            address,
+            areas,
+            area,
+            place,
+            attributes,
+            note,
+            position,
+            group_id,
+            variant_id,
+            variant_attribute,
+            is_default_variant,
+            date_add,
+            date_edit,
+            add_by,
+            edit_by,
+            metadata
         FROM src
 
         ON CONFLICT (id)
@@ -326,8 +408,65 @@ BEGIN
             metadata = EXCLUDED.metadata
 
         RETURNING *
+    ),
+
+    -- REMOVE OLD ATTACHMENTS WHEN SYNCHRONIZATION IS ENABLED
+    removed_attachments AS (
+        DELETE FROM file_attachments fa
+        USING src s
+        WHERE p_sync_files = TRUE
+        AND s.has_files = TRUE
+        AND fa.entity_type = 'products'
+        AND fa.entity_id = s.id::TEXT
+        AND NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(s.files) AS f(file)
+            WHERE NULLIF(f.file->>'id', '') IS NOT NULL
+                AND (f.file->>'id')::UUID = fa.file_id
+        )
+        RETURNING fa.id
+    ),
+    -- PREPARE ALL PRODUCT / FILE RELATIONSHIPS
+    attachment_src AS (
+        SELECT DISTINCT
+            u.id::TEXT AS entity_id,
+            'products'::VARCHAR AS entity_type,
+            (f.file->>'id')::UUID AS file_id,
+            COALESCE(
+                f.file->>'name',
+                'Attachment'
+            ) AS name
+        FROM src s
+        INNER JOIN upserted u
+            ON u.id = s.id
+        CROSS JOIN LATERAL
+            jsonb_array_elements(s.files) AS f(file)
+        WHERE s.has_files = TRUE
+        AND NULLIF(f.file->>'id', '') IS NOT NULL
+    ),
+    
+    -- INSERT ATTACHMENTS
+    inserted_attachments AS (
+        INSERT INTO file_attachments (
+            entity_id,
+            entity_type,
+            file_id,
+            name
+        )
+        SELECT
+            entity_id,
+            entity_type,
+            file_id,
+            COALESCE(name, 'Attachment')
+        FROM attachment_src
+
+        ON CONFLICT (entity_id, entity_type, file_id)
+        DO NOTHING
+
+        RETURNING id
     )
 
+    -- RETURN UPSERTED PRODUCTS
     SELECT *
     FROM upserted;
 

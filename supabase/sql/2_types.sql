@@ -28,7 +28,47 @@ CREATE TYPE careers_response_type AS (
     metadata JSONB
 );
 
+DROP TYPE IF EXISTS files_v5_response_type CASCADE;
+CREATE TYPE files_v5_response_type AS (
+    id UUID,
+    account_id UUID,
+    name VARCHAR(255),
+    original_name VARCHAR(255),
+    mime_type VARCHAR(255),
+    storage_disk VARCHAR(50),
+    storage_bucket VARCHAR(255),
+    storage_path TEXT,
+    storage_region VARCHAR(255),
+    storage_endpoint TEXT,
+    visibility VARCHAR(50),
+    file_extension VARCHAR(50),
+    file_size BIGINT,
+    width INTEGER,
+    height INTEGER,
+    duration_seconds NUMERIC(12,3),
+    status VARCHAR(50),
+    date_add TIMESTAMPTZ,
+    date_edit TIMESTAMPTZ,
+    date_trash TIMESTAMPTZ,
+    add_by UUID,
+    edit_by UUID,
+    delete_by UUID,
+    metadata JSONB
+);
 
+DROP TYPE IF EXISTS file_attachments_response_type CASCADE;
+
+CREATE TYPE file_attachments_response_type AS (
+    id UUID,
+    file_id UUID,
+    name VARCHAR(255),
+    entity_type VARCHAR(255),
+    entity_id VARCHAR(255),
+    collection_name VARCHAR(50),
+    is_primary BOOLEAN,
+    sort_order INTEGER,
+    date_add TIMESTAMPTZ
+);
 
 -- Product response type 
 DROP TYPE IF EXISTS products_response_type CASCADE;
@@ -67,7 +107,8 @@ CREATE TYPE products_response_type AS (
     -- Joins
     group_name TEXT,
     variant_name TEXT,
-    product_variants JSONB
+    product_variants JSONB,
+    files JSONB  -- Attachment
 );
 
 -- Product response type 
